@@ -1,0 +1,8 @@
+packages:
+  - 'packages/*'
+  - 'games/*'
+  - '!games/_*'
+  - 'apps/*'
+
+allowBuilds:
+  esbuild: true

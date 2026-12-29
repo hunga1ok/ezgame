@@ -1,0 +1,11 @@
+node_modules
+dist
+dist-web
+apps/portal/public
+.turbo
+.vite
+coverage
+*.log
+.DS_Store
+.env
+.env.local

@@ -1,0 +1,21 @@
+{
+  "name": "@ezgame/portal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ezgame/bridge": "workspace:*",
+    "@ezgame/core": "workspace:*",
+    "@ezgame/game-block-blast": "workspace:*",
+    "@ezgame/game-bus-jam": "workspace:*",
+    "@ezgame/game-stack-tower": "workspace:*",
+    "@ezgame/runtime": "workspace:*"
+  },
+  "scripts": {
+    "dev": "vite --port 5173",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist"
+  }
+}
