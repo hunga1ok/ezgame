@@ -161,6 +161,10 @@ export interface AudioApi {
   playClick(): void;
   playPop(pitchMultiplier?: number): void;
   playDrop(): void;
+  playDrive(): void;
+  playHorn(): void;
+  playDepart(): void;
+  playWin(): void;
   playCombo(step: number): void;
   playSuccess(): void;
   playFail(): void;

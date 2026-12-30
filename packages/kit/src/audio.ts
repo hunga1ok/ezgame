@@ -76,12 +76,39 @@ export class AudioSynth implements AudioApi {
   }
 
   playPop(pitchMultiplier = 1): void {
-    const base = 280 * Math.max(0.5, Math.min(2.5, pitchMultiplier));
-    this.tone(base, 0.09, 'sine', 0.16, base * 1.45);
+    const base = 420 * Math.max(0.5, Math.min(2.6, pitchMultiplier));
+    this.tone(base, 0.085, 'sine', 0.16, base * 2.05);
   }
 
   playDrop(): void {
     this.tone(240, 0.1, 'triangle', 0.15, 130);
+  }
+
+  /** Engine rev acceleration sweep when launching a vehicle */
+  playDrive(): void {
+    this.tone(140, 0.22, 'triangle', 0.18, 340);
+  }
+
+  /** Dual-tone cartoon car horn beep on blocked collision or full dock */
+  playHorn(): void {
+    this.tone(210, 0.18, 'sawtooth', 0.1, 204);
+    this.tone(265, 0.18, 'sawtooth', 0.1, 258);
+  }
+
+  /** Bright 4-note major arpeggio when a full bus departs or booster triggers */
+  playDepart(): void {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((n, i) => {
+      this.tone(n, 0.16, 'sine', 0.15, undefined, i * 0.055);
+    });
+  }
+
+  /** Celebratory 6-note fanfare on level completion */
+  playWin(): void {
+    const notes = [440, 554.37, 659.25, 880, 659.25, 880];
+    notes.forEach((n, i) => {
+      this.tone(n, 0.22, 'triangle', 0.18, undefined, i * 0.095);
+    });
   }
 
   playCombo(step: number): void {

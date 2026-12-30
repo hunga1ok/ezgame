@@ -10,6 +10,13 @@ export type Direction = 'up' | 'down' | 'left' | 'right';
  */
 export type VehicleKind = 'sedan' | 'suv' | 'minibus' | 'coach';
 
+export const OPPOSITE_DIR: Record<Direction, Direction> = {
+  up: 'down',
+  down: 'up',
+  left: 'right',
+  right: 'left',
+};
+
 export interface VehicleClassSpec {
   kind: VehicleKind;
   length: 2 | 3 | 4;
@@ -42,13 +49,13 @@ export interface BusColorSpec {
 }
 
 export const BUS_COLORS: Record<BusColorId, BusColorSpec> = {
-  cyan: { id: 'cyan', main: '#06b6d4', roof: '#22d3ee', dark: '#0e7490', label: 'Cyan' },
-  red: { id: 'red', main: '#ef4444', roof: '#f87171', dark: '#b91c1c', label: 'Red' },
-  yellow: { id: 'yellow', main: '#eab308', roof: '#facc15', dark: '#a16207', label: 'Yellow' },
-  green: { id: 'green', main: '#22c55e', roof: '#4ade80', dark: '#15803d', label: 'Green' },
-  purple: { id: 'purple', main: '#a855f7', roof: '#c084fc', dark: '#7e22ce', label: 'Purple' },
-  orange: { id: 'orange', main: '#f97316', roof: '#fb923c', dark: '#c2410c', label: 'Orange' },
-  pink: { id: 'pink', main: '#ec4899', roof: '#f472b6', dark: '#be185d', label: 'Pink' },
+  cyan: { id: 'cyan', main: '#00d8ff', roof: '#3be2ff', dark: '#006f8f', label: 'Lam' },
+  red: { id: 'red', main: '#ff1e27', roof: '#ff474f', dark: '#9e0008', label: 'Đỏ' },
+  yellow: { id: 'yellow', main: '#ffcc00', roof: '#ffdb38', dark: '#a67c00', label: 'Vàng' },
+  green: { id: 'green', main: '#00d632', roof: '#2be856', dark: '#007518', label: 'Lục' },
+  purple: { id: 'purple', main: '#9c36b5', roof: '#b94fd4', dark: '#521166', label: 'Tím' },
+  orange: { id: 'orange', main: '#ff7b00', roof: '#ff9526', dark: '#a84700', label: 'Cam' },
+  pink: { id: 'pink', main: '#ff5c97', roof: '#ff7aa9', dark: '#9e194b', label: 'Hồng' },
 };
 
 export const COLOR_ORDER: readonly BusColorId[] = [
@@ -62,6 +69,21 @@ export const COLOR_ORDER: readonly BusColorId[] = [
 ];
 
 export const DOCK_SLOTS = 5;
+export const VIP_SLOT_INDEX = DOCK_SLOTS; // Index 5 represents the 6th Golden VIP bay
+
+export interface BoosterCounts {
+  shuffle: number;
+  flip: number;
+  vip: number;
+}
+
+export type ActiveBoosterMode = 'flip' | 'vip' | null;
+
+export const DEFAULT_BOOSTERS: BoosterCounts = {
+  shuffle: 3,
+  flip: 3,
+  vip: 2,
+};
 
 export interface LotVehicle {
   id: string;
@@ -80,7 +102,9 @@ export interface DockedVehicle {
   kind: VehicleKind;
   capacity: number;
   passengers: number;
+  /** 0..4 for regular 'P' bays, VIP_SLOT_INDEX (5) for the Golden VIP bay */
   slotIndex: number;
+  isVip: boolean;
   status: 'driving' | 'parked';
 }
 
@@ -89,7 +113,6 @@ export interface LevelConfig {
   rows: number;
   cols: number;
   colorCount: number;
-  /** Desired fleet composition ordered from largest to smallest for clean packing */
   fleetPlan: VehicleKind[];
   virtualDockLimit: number;
 }
@@ -99,7 +122,10 @@ export interface BusJamState {
   rows: number;
   cols: number;
   lot: LotVehicle[];
+  /** 5 regular angled 'P' bays */
   dock: (DockedVehicle | null)[];
+  /** 6th Golden VIP bay exclusively usable via VIP Helicopter booster */
+  vipSlot: DockedVehicle | null;
   /** Front of queue is index 0 */
   queue: BusColorId[];
   totalPassengers: number;
@@ -107,7 +133,9 @@ export interface BusJamState {
   vehiclesCleared: number;
   score: number;
   moves: number;
-  status: 'playing' | 'level-clear' | 'game-over';
+  boosters: BoosterCounts;
+  activeBooster: ActiveBoosterMode;
+  status: 'playing' | 'level-clear' | 'jammed' | 'game-over';
   hintVehicleId: string | null;
 }
 
@@ -115,7 +143,9 @@ export interface TapVehicleResult {
   outcome: 'launched' | 'blocked' | 'dock-full' | 'ignored';
   vehicle?: LotVehicle;
   blocker?: LotVehicle;
+  distCells?: number;
   slotIndex?: number;
+  isVip?: boolean;
 }
 
 export interface BoardStepResult {
@@ -126,13 +156,13 @@ export interface BoardStepResult {
   departedVehicle?: DockedVehicle;
   scoreDelta: number;
   levelCleared: boolean;
+  jammed: boolean;
   deadlocked: boolean;
 }
 
 export function getLevelConfig(level: number): LevelConfig {
   const lv = Math.max(1, Math.floor(level));
   if (lv === 1) {
-    // Showcase all 4 vehicle types right on Level 1 (32, 16, 8, 4 seats) on a clean 6x6 lot!
     return {
       level: 1,
       rows: 6,
@@ -232,37 +262,46 @@ export function buildOccupancyGrid(
   return grid;
 }
 
+export function findBlockerWithDistance(
+  v: LotVehicle,
+  vehicles: readonly LotVehicle[],
+  rows: number,
+  cols: number,
+): { blocker: LotVehicle | null; distCells: number } {
+  const grid = buildOccupancyGrid(vehicles, rows, cols);
+
+  if (v.dir === 'up') {
+    for (let r = v.row - 1; r >= 0; r--) {
+      const hit = grid[r]![v.col];
+      if (hit && hit.id !== v.id) return { blocker: hit, distCells: v.row - 1 - r };
+    }
+  } else if (v.dir === 'down') {
+    for (let r = v.row + v.length; r < rows; r++) {
+      const hit = grid[r]![v.col];
+      if (hit && hit.id !== v.id) return { blocker: hit, distCells: r - (v.row + v.length) };
+    }
+  } else if (v.dir === 'left') {
+    for (let c = v.col - 1; c >= 0; c--) {
+      const hit = grid[v.row]![c];
+      if (hit && hit.id !== v.id) return { blocker: hit, distCells: v.col - 1 - c };
+    }
+  } else if (v.dir === 'right') {
+    for (let c = v.col + v.length; c < cols; c++) {
+      const hit = grid[v.row]![c];
+      if (hit && hit.id !== v.id) return { blocker: hit, distCells: c - (v.col + v.length) };
+    }
+  }
+
+  return { blocker: null, distCells: 0 };
+}
+
 export function findBlockingVehicle(
   v: LotVehicle,
   vehicles: readonly LotVehicle[],
   rows: number,
   cols: number,
 ): LotVehicle | null {
-  const grid = buildOccupancyGrid(vehicles, rows, cols);
-
-  if (v.dir === 'up') {
-    for (let r = v.row - 1; r >= 0; r--) {
-      const hit = grid[r]![v.col];
-      if (hit && hit.id !== v.id) return hit;
-    }
-  } else if (v.dir === 'down') {
-    for (let r = v.row + v.length; r < rows; r++) {
-      const hit = grid[r]![v.col];
-      if (hit && hit.id !== v.id) return hit;
-    }
-  } else if (v.dir === 'left') {
-    for (let c = v.col - 1; c >= 0; c--) {
-      const hit = grid[v.row]![c];
-      if (hit && hit.id !== v.id) return hit;
-    }
-  } else if (v.dir === 'right') {
-    for (let c = v.col + v.length; c < cols; c++) {
-      const hit = grid[v.row]![c];
-      if (hit && hit.id !== v.id) return hit;
-    }
-  }
-
-  return null;
+  return findBlockerWithDistance(v, vehicles, rows, cols).blocker;
 }
 
 export function isLotClearable(
@@ -285,10 +324,6 @@ export function isLotClearable(
   return true;
 }
 
-/**
- * Generates an acyclic, dense parking lot placing the planned fleet (32-seat coaches,
- * 16-seat minibuses, 8-seat SUVs, and 4-seat sedans) with zero cyclic deadlocks.
- */
 export function generateParkingLot(config: LevelConfig, rng: SeededRNG): LotVehicle[] {
   const { rows, cols, colorCount, fleetPlan } = config;
   const palette = COLOR_ORDER.slice(0, colorCount);
@@ -302,7 +337,6 @@ export function generateParkingLot(config: LevelConfig, rng: SeededRNG): LotVehi
     const spec = VEHICLE_SPECS[kind];
     let placed = false;
 
-    // Collect all valid non-overlapping placements and shuffle for natural variety
     const candidates: Array<{ row: number; col: number; dir: Direction }> = [];
     for (const dir of directions) {
       const horizontal = dir === 'left' || dir === 'right';
@@ -345,7 +379,6 @@ export function generateParkingLot(config: LevelConfig, rng: SeededRNG): LotVehi
       break;
     }
 
-    // If a large 4-cell coach couldn't fit on a tight board, gracefully fall back to a smaller vehicle
     if (!placed && kind === 'coach') {
       const fallback = VEHICLE_SPECS.minibus;
       for (const dir of rng.shuffle(directions)) {
@@ -379,7 +412,6 @@ export function generateParkingLot(config: LevelConfig, rng: SeededRNG): LotVehi
     }
   }
 
-  // Distribute colors evenly and shuffle across vehicles
   const shuffledColors = rng.shuffle(vehicles.map((_, idx) => palette[idx % palette.length]!));
   for (let i = 0; i < vehicles.length; i++) {
     vehicles[i]!.color = shuffledColors[i]!;
@@ -388,10 +420,6 @@ export function generateParkingLot(config: LevelConfig, rng: SeededRNG): LotVehi
   return vehicles;
 }
 
-/**
- * Generates a passenger queue guaranteed 100% solvable within `virtualDockLimit` (< DOCK_SLOTS = 5).
- * Chunks scale smoothly with vehicle capacity (4 / 8 / 16 / 32) so crowd ribbons look crisp and natural.
- */
 export function generateSolvableQueue(
   lot: readonly LotVehicle[],
   rows: number,
@@ -453,6 +481,7 @@ export function createBusJamLevel(
   level: number,
   seed: string,
   carryScore = 0,
+  carryBoosters?: BoosterCounts,
 ): BusJamState {
   const config = getLevelConfig(level);
   const rng = new SeededRNG(`${seed}-lv${config.level}`);
@@ -465,15 +494,31 @@ export function createBusJamLevel(
     cols: config.cols,
     lot,
     dock: Array.from({ length: DOCK_SLOTS }, () => null),
+    vipSlot: null,
     queue,
     totalPassengers: queue.length,
     boardedPassengers: 0,
     vehiclesCleared: 0,
     score: carryScore,
     moves: 0,
+    boosters: carryBoosters ? { ...carryBoosters } : { ...DEFAULT_BOOSTERS },
+    activeBooster: null,
     status: 'playing',
     hintVehicleId: null,
   };
+}
+
+export function getDockedByIndex(state: BusJamState, slotIndex: number): DockedVehicle | null {
+  if (slotIndex === VIP_SLOT_INDEX) return state.vipSlot;
+  return state.dock[slotIndex] ?? null;
+}
+
+function setDockedByIndex(state: BusJamState, slotIndex: number, val: DockedVehicle | null): void {
+  if (slotIndex === VIP_SLOT_INDEX) {
+    state.vipSlot = val;
+  } else if (slotIndex >= 0 && slotIndex < DOCK_SLOTS) {
+    state.dock[slotIndex] = val;
+  }
 }
 
 export function tapLotVehicle(state: BusJamState, vehicleId: string): TapVehicleResult {
@@ -483,9 +528,9 @@ export function tapLotVehicle(state: BusJamState, vehicleId: string): TapVehicle
   if (idx === -1) return { outcome: 'ignored' };
 
   const vehicle = state.lot[idx]!;
-  const blocker = findBlockingVehicle(vehicle, state.lot, state.rows, state.cols);
+  const { blocker, distCells } = findBlockerWithDistance(vehicle, state.lot, state.rows, state.cols);
   if (blocker) {
-    return { outcome: 'blocked', vehicle, blocker };
+    return { outcome: 'blocked', vehicle, blocker, distCells };
   }
 
   const freeSlot = state.dock.findIndex((slot) => slot === null);
@@ -501,16 +546,120 @@ export function tapLotVehicle(state: BusJamState, vehicleId: string): TapVehicle
     capacity: vehicle.capacity,
     passengers: 0,
     slotIndex: freeSlot,
+    isVip: false,
     status: 'driving',
   };
   state.moves += 1;
   state.hintVehicleId = null;
 
-  return { outcome: 'launched', vehicle, slotIndex: freeSlot };
+  return { outcome: 'launched', vehicle, slotIndex: freeSlot, isVip: false };
+}
+
+/**
+ * Booster 1 — Đảo Mũi Tên: Reverses the direction of any vehicle in the lot.
+ */
+export function useFlipVehicle(state: BusJamState, vehicleId: string): LotVehicle | null {
+  if (state.boosters.flip <= 0) return null;
+  const v = state.lot.find((car) => car.id === vehicleId);
+  if (!v) return null;
+  v.dir = OPPOSITE_DIR[v.dir];
+  state.boosters.flip -= 1;
+  state.activeBooster = null;
+  state.hintVehicleId = null;
+  return v;
+}
+
+/**
+ * Booster 2 — Cứu Hộ VIP: Airlifts ANY vehicle (even blocked!) straight into the Golden VIP bay
+ * (or a free regular 'P' bay if VIP is already occupied).
+ */
+export function useVipRescue(state: BusJamState, vehicleId: string): TapVehicleResult {
+  if (state.boosters.vip <= 0) return { outcome: 'ignored' };
+  const idx = state.lot.findIndex((car) => car.id === vehicleId);
+  if (idx === -1) return { outcome: 'ignored' };
+
+  const useVipBay = state.vipSlot === null;
+  const freeRegularSlot = state.dock.findIndex((s) => s === null);
+  if (!useVipBay && freeRegularSlot === -1) {
+    return { outcome: 'dock-full', vehicle: state.lot[idx]! };
+  }
+
+  const vehicle = state.lot[idx]!;
+  state.lot.splice(idx, 1);
+  const slotIndex = useVipBay ? VIP_SLOT_INDEX : freeRegularSlot;
+
+  setDockedByIndex(state, slotIndex, {
+    id: vehicle.id,
+    color: vehicle.color,
+    kind: vehicle.kind,
+    capacity: vehicle.capacity,
+    passengers: 0,
+    slotIndex,
+    isVip: useVipBay,
+    status: 'driving',
+  });
+
+  state.boosters.vip -= 1;
+  state.activeBooster = null;
+  state.hintVehicleId = null;
+  state.moves += 1;
+  if (state.status === 'jammed') {
+    state.status = 'playing';
+  }
+
+  return { outcome: 'launched', vehicle, slotIndex, isVip: useVipBay };
+}
+
+/**
+ * Booster 3 — Đảo Khách: Smartly moves passengers matching currently parked vehicles to the front
+ * of the queue (rescuing jammed bays!), or reshuffles color blocks cleanly.
+ */
+export function useShuffleQueue(state: BusJamState, rng?: SeededRNG): boolean {
+  if (state.boosters.shuffle <= 0 || state.queue.length <= 1) return false;
+  state.boosters.shuffle -= 1;
+  state.activeBooster = null;
+
+  const parkedCars = [...state.dock, state.vipSlot].filter(
+    (s): s is DockedVehicle => s !== null && s.status === 'parked' && s.passengers < s.capacity,
+  );
+
+  if (parkedCars.length > 0) {
+    // Prioritize bringing passengers matching the most-filled parked car straight to the gate!
+    parkedCars.sort((a, b) => b.passengers / b.capacity - a.passengers / a.capacity);
+    const targetColor = parkedCars[0]!.color;
+    const matching = state.queue.filter((c) => c === targetColor);
+    const others = state.queue.filter((c) => c !== targetColor);
+    state.queue = [...matching, ...others];
+  } else {
+    const counts = new Map<BusColorId, number>();
+    for (const c of state.queue) {
+      counts.set(c, (counts.get(c) ?? 0) + 1);
+    }
+    const clumps: Array<{ color: BusColorId; count: number }> = [];
+    for (const [color, total] of counts.entries()) {
+      let rem = total;
+      while (rem > 0) {
+        const take = Math.min(8, rem);
+        clumps.push({ color, count: take });
+        rem -= take;
+      }
+    }
+    const r = rng ?? new SeededRNG(`shuffle-${Date.now().toString(36)}`);
+    const shuffled = r.shuffle(clumps);
+    state.queue = [];
+    for (const cl of shuffled) {
+      for (let i = 0; i < cl.count; i++) state.queue.push(cl.color);
+    }
+  }
+
+  if (state.status === 'jammed') {
+    state.status = 'playing';
+  }
+  return true;
 }
 
 export function markDockedArrived(state: BusJamState, slotIndex: number): void {
-  const d = state.dock[slotIndex];
+  const d = getDockedByIndex(state, slotIndex);
   if (d && d.status === 'driving') {
     d.status = 'parked';
   }
@@ -522,8 +671,8 @@ export function findMatchingParkedSlot(state: BusJamState): number {
   let bestSlot = -1;
   let bestFilledRatio = -1;
 
-  for (let i = 0; i < state.dock.length; i++) {
-    const v = state.dock[i];
+  for (let i = 0; i <= VIP_SLOT_INDEX; i++) {
+    const v = getDockedByIndex(state, i);
     if (!v || v.status !== 'parked') continue;
     if (v.color === frontColor && v.passengers < v.capacity) {
       const ratio = v.passengers / v.capacity;
@@ -540,32 +689,70 @@ export function isDockDeadlocked(state: BusJamState): boolean {
   if (state.status !== 'playing') return false;
   if (state.queue.length === 0) return false;
 
+  // Regular 5 bays must all be parked (not empty, not driving)
   for (const slot of state.dock) {
     if (slot === null || slot.status === 'driving') return false;
   }
+  // If VIP car is mid-airlift, wait for it to land first
+  if (state.vipSlot && state.vipSlot.status === 'driving') return false;
 
   return findMatchingParkedSlot(state) === -1;
 }
 
-/**
- * Boards up to `batchSize` matching passengers from the front of the queue into a parked vehicle.
- * Supports rapid boarding (e.g. batch=2 for 32-seat coaches) so big buses fill smoothly in < 0.7s!
- */
+export function hasClutchBoosterAvailable(state: BusJamState): boolean {
+  if (state.boosters.shuffle > 0 && state.queue.length > 0) return true;
+  if (state.boosters.vip > 0 && state.vipSlot === null && state.lot.length > 0) return true;
+  return false;
+}
+
 export function stepBoarding(state: BusJamState, maxBatch = 1): BoardStepResult {
   if (state.status !== 'playing') {
-    return { boarded: false, boardedCount: 0, scoreDelta: 0, levelCleared: false, deadlocked: false };
+    return {
+      boarded: false,
+      boardedCount: 0,
+      scoreDelta: 0,
+      levelCleared: false,
+      jammed: false,
+      deadlocked: false,
+    };
   }
 
   const slotIndex = findMatchingParkedSlot(state);
   if (slotIndex === -1) {
-    const deadlocked = isDockDeadlocked(state);
-    if (deadlocked) {
+    const isDead = isDockDeadlocked(state);
+    if (isDead) {
+      if (hasClutchBoosterAvailable(state)) {
+        state.status = 'jammed';
+        return {
+          boarded: false,
+          boardedCount: 0,
+          scoreDelta: 0,
+          levelCleared: false,
+          jammed: true,
+          deadlocked: false,
+        };
+      }
       state.status = 'game-over';
+      return {
+        boarded: false,
+        boardedCount: 0,
+        scoreDelta: 0,
+        levelCleared: false,
+        jammed: false,
+        deadlocked: true,
+      };
     }
-    return { boarded: false, boardedCount: 0, scoreDelta: 0, levelCleared: false, deadlocked };
+    return {
+      boarded: false,
+      boardedCount: 0,
+      scoreDelta: 0,
+      levelCleared: false,
+      jammed: false,
+      deadlocked: false,
+    };
   }
 
-  const vehicle = state.dock[slotIndex]!;
+  const vehicle = getDockedByIndex(state, slotIndex)!;
   const color = vehicle.color;
   let boardedCount = 0;
   const limit = Math.max(1, maxBatch);
@@ -587,7 +774,7 @@ export function stepBoarding(state: BusJamState, maxBatch = 1): BoardStepResult 
 
   if (vehicle.passengers >= vehicle.capacity) {
     departedVehicle = { ...vehicle };
-    state.dock[slotIndex] = null;
+    setDockedByIndex(state, slotIndex, null);
     state.vehiclesCleared += 1;
     scoreDelta += vehicle.capacity * 5;
   }
@@ -597,6 +784,7 @@ export function stepBoarding(state: BusJamState, maxBatch = 1): BoardStepResult 
   const levelCleared =
     state.queue.length === 0 &&
     state.lot.length === 0 &&
+    state.vipSlot === null &&
     state.dock.every((s) => s === null);
 
   if (levelCleared) {
@@ -614,12 +802,13 @@ export function stepBoarding(state: BusJamState, maxBatch = 1): BoardStepResult 
     departedVehicle,
     scoreDelta,
     levelCleared,
+    jammed: false,
     deadlocked: false,
   };
 }
 
 export function flushAllBoarding(state: BusJamState): void {
-  for (let i = 0; i < state.dock.length; i++) {
+  for (let i = 0; i <= VIP_SLOT_INDEX; i++) {
     markDockedArrived(state, i);
   }
   while (state.status === 'playing') {
@@ -633,22 +822,26 @@ function cloneState(state: BusJamState): BusJamState {
     ...state,
     lot: state.lot.map((v) => ({ ...v })),
     dock: state.dock.map((d) => (d ? { ...d } : null)),
+    vipSlot: state.vipSlot ? { ...state.vipSlot } : null,
     queue: [...state.queue],
+    boosters: { ...state.boosters },
   };
 }
 
 export function solveLevel(initial: BusJamState, maxVisited = 2500): string[] | null {
   const start = cloneState(initial);
+  // Disable boosters during pure solvability verification so every level is strictly winnable WITHOUT boosters!
+  start.boosters = { shuffle: 0, flip: 0, vip: 0 };
   flushAllBoarding(start);
   if (start.status === 'level-clear') return [];
-  if (start.status === 'game-over') return null;
+  if (start.status === 'game-over' || start.status === 'jammed') return null;
 
   const visited = new Set<string>();
   let explored = 0;
 
   const stateKey = (s: BusJamState): string => {
     const lotIds = s.lot.map((v) => v.id).join(',');
-    const dockSig = s.dock
+    const dockSig = [...s.dock, s.vipSlot]
       .map((d) => (d ? `${d.color}:${d.capacity - d.passengers}` : '_'))
       .sort()
       .join('|');
@@ -657,7 +850,7 @@ export function solveLevel(initial: BusJamState, maxVisited = 2500): string[] | 
 
   const dfs = (cur: BusJamState, path: string[]): string[] | null => {
     if (cur.status === 'level-clear') return path;
-    if (cur.status === 'game-over') return null;
+    if (cur.status === 'game-over' || cur.status === 'jammed') return null;
     if (explored >= maxVisited) return null;
 
     const key = stateKey(cur);
@@ -671,7 +864,6 @@ export function solveLevel(initial: BusJamState, maxVisited = 2500): string[] | 
     const unblocked = cur.lot.filter((v) => !findBlockingVehicle(v, cur.lot, cur.rows, cur.cols));
     if (unblocked.length === 0) return null;
 
-    // Look ahead across distinct color runs near the front of the queue
     const upcomingRuns: BusColorId[] = [];
     for (let i = 0; i < cur.queue.length && upcomingRuns.length < 6; i++) {
       const c = cur.queue[i]!;
@@ -703,7 +895,7 @@ export function solveLevel(initial: BusJamState, maxVisited = 2500): string[] | 
       const tapRes = tapLotVehicle(next, v.id);
       if (tapRes.outcome !== 'launched') continue;
       flushAllBoarding(next);
-      if (next.status === 'game-over') continue;
+      if (next.status === 'game-over' || next.status === 'jammed') continue;
       const solved = dfs(next, [...path, v.id]);
       if (solved) return solved;
     }
