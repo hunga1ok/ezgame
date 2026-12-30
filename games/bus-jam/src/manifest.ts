@@ -4,7 +4,8 @@ export const manifest: GameManifest = {
   id: 'bus-jam',
   name: 'Bus Jam Rescue',
   version: '1.0.0',
-  description: 'Tap unblocked buses to pick up matching passengers. Clear the lot without filling all 5 parking slots!',
+  description:
+    'Rescue sedans (4), SUVs (8), minibuses (16), and tour coaches (32) to board matching crowds without jamming all 5 bays!',
   category: 'puzzle',
   orientation: 'portrait',
   controls: ['tap'],

@@ -18,6 +18,7 @@ import {
 } from './renderer.js';
 import {
   createBusJamLevel,
+  findMatchingParkedSlot,
   getHintVehicleId,
   markDockedArrived,
   stepBoarding,
@@ -27,7 +28,6 @@ import {
 
 export { manifest } from './manifest.js';
 
-const BOARDING_INTERVAL_SEC = 0.082;
 const LEVEL_CLEAR_DELAY_SEC = 1.4;
 
 export const busJamGame = defineGame({
@@ -144,26 +144,38 @@ export const busJamGame = defineGame({
           }
         }
 
-        // 5. Step passenger boarding smoothly
+        // 5. Step passenger boarding with dynamic cadence matched to 4 / 8 / 16 / 32 seat vehicles
         if (state.status === 'playing') {
           boardCooldown -= dt;
           if (boardCooldown <= 0) {
-            const res = stepBoarding(state);
+            const matchIdx = findMatchingParkedSlot(state);
+            const matchedCap = matchIdx >= 0 ? (state.dock[matchIdx]?.capacity ?? 4) : 4;
+            const batchSize = matchedCap >= 16 ? 2 : 1;
+            const nextInterval =
+              matchedCap >= 32 ? 0.04 : matchedCap >= 16 ? 0.058 : matchedCap >= 8 ? 0.052 : 0.07;
+
+            const res = stepBoarding(state, batchSize);
             if (res.boarded && res.color && res.slotIndex !== undefined) {
-              boardCooldown = BOARDING_INTERVAL_SEC;
-              boardChain = Math.min(10, boardChain + 1);
+              boardCooldown = nextInterval;
+              boardChain = Math.min(12, boardChain + 1);
               const slotPos = getDockSlotCenter(res.slotIndex);
 
-              visuals.runners.push({
-                color: res.color,
-                fromX: GATE_POINT.x,
-                fromY: GATE_POINT.y,
-                toX: slotPos.x,
-                toY: slotPos.y,
-                progress: 0,
-              });
+              for (let r = 0; r < res.boardedCount; r++) {
+                const spread = res.boardedCount > 1 ? (r === 0 ? -6 : 6) : 0;
+                visuals.runners.push({
+                  color: res.color,
+                  fromX: GATE_POINT.x + spread,
+                  fromY: GATE_POINT.y,
+                  toX: slotPos.x + spread * 0.5,
+                  toY: slotPos.y,
+                  progress: 0,
+                });
+              }
 
-              ctx.audio.playPop(0.95 + boardChain * 0.07);
+              // Keep rapid boarding audio musical and crisp without clipping
+              if (matchedCap < 16 || boardChain % 2 === 1) {
+                ctx.audio.playPop(0.95 + (boardChain % 10) * 0.065);
+              }
               ctx.host.reportScore(state.score, res.scoreDelta);
 
               if (res.departedVehicle) {
@@ -175,22 +187,22 @@ export const busJamGame = defineGame({
                   capacity: res.departedVehicle.capacity,
                   x: slotPos.x,
                   y: slotPos.y,
-                  vx: 160,
+                  vx: 165,
                   angle: -0.2,
                   alpha: 1,
                 });
                 ctx.audio.playSuccess();
                 ctx.host.haptic('success');
-                particles.burst(slotPos.x, slotPos.y, burstColor, 20, {
-                  speed: 220,
+                particles.burst(slotPos.x, slotPos.y, burstColor, 22, {
+                  speed: 225,
                   size: 6,
                 });
                 particles.popText(
                   slotPos.x,
                   slotPos.y - 20,
-                  `ĐẦY XE! +${res.departedVehicle.capacity * 10}`,
+                  `ĐẦY ${res.departedVehicle.capacity} CHỖ! +${res.departedVehicle.capacity * 5}`,
                   burstColor,
-                  15,
+                  14,
                 );
               }
 
