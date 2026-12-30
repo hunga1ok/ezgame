@@ -195,7 +195,7 @@ const BOOSTER_BUTTONS: ReadonlyArray<{
 // Compact utility icons tucked cleanly into the plaza corners
 const HELP_BTN_RECT: HitRect = { id: 'help', x: 88, y: PLAZA_BOTTOM - 29, w: 24, h: 24 };
 const RESET_BTN_RECT: HitRect = { id: 'reset-level', x: 116, y: PLAZA_BOTTOM - 29, w: 24, h: 24 };
-const CANCEL_BOOSTER_RECT: HitRect = { id: 'cancel-booster', x: 332, y: DOCK_BOTTOM + 6, w: 30, h: 24 };
+const CANCEL_BOOSTER_RECT: HitRect = { id: 'cancel-booster', x: 334, y: DOCK_TOP - 12, w: 28, h: 22 };
 
 export function computeLotMetrics(rows: number, cols: number): LotMetrics {
   const maxW = 332;
@@ -447,40 +447,73 @@ export function hitTestControl(
 }
 
 /**
- * Computes dense 4-abreast radial crowd positions around the 3D horseshoe roundabout stadium,
- * matching the iconic Bus Fever Party packed-crowd look!
+ * Single continuous, monotonic U-arch stadium walkway spline from the central boarding gate
+ * sweeping smoothly up the right wing, across the upper arch, and down the left wing.
+ * Guarantees 100% continuous visual queue order (zero left/right teleporting, zero HUD clipping).
  */
-function getRoundaboutPassengerPos(
-  index: number,
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  trackWidth: number,
-): { x: number; y: number; scale: number } {
-  if (index === 0) return { x: GATE_POINT.x - 5, y: GATE_POINT.y - 4, scale: 1.0 };
-  if (index === 1) return { x: GATE_POINT.x + 6, y: GATE_POINT.y - 9, scale: 0.96 };
+const STADIUM_CONTROL_POINTS: Array<{ x: number; y: number }> = [
+  { x: 195, y: 206 },
+  { x: 195, y: 184 },
+  { x: 242, y: 178 },
+  { x: 296, y: 162 },
+  { x: 320, y: 134 },
+  { x: 298, y: 108 },
+  { x: 245, y: 102 },
+  { x: 195, y: 100 },
+  { x: 145, y: 102 },
+  { x: 92, y: 108 },
+  { x: 70, y: 134 },
+  { x: 94, y: 162 },
+  { x: 142, y: 178 },
+];
 
-  const adj = index - 2;
-  const lanes = 4;
-  const lane = adj % lanes;
-  const row = Math.floor(adj / lanes);
-
-  let angle: number;
-  if (row < 17) {
-    // Right wing sweeping up to top-center
-    angle = (0.45 - row * 0.036) * Math.PI;
-  } else {
-    // Left wing sweeping around top-left
-    const leftRow = row - 17;
-    angle = (0.55 + leftRow * 0.036) * Math.PI;
+const STADIUM_PATH = smoothCornerPolyline(STADIUM_CONTROL_POINTS, 22);
+const STADIUM_TOTAL_LEN = (() => {
+  let len = 0;
+  for (let i = 0; i < STADIUM_PATH.length - 1; i++) {
+    len += Math.hypot(
+      STADIUM_PATH[i + 1]!.x - STADIUM_PATH[i]!.x,
+      STADIUM_PATH[i + 1]!.y - STADIUM_PATH[i]!.y,
+    );
   }
+  return len;
+})();
 
-  const laneSpacing = (trackWidth - 11) / (lanes - 1);
-  const radialOffset = (lane - (lanes - 1) / 2) * laneSpacing;
-  const x = cx + Math.cos(angle) * (rx + radialOffset);
-  const y = cy + Math.sin(angle) * (ry + radialOffset * 0.85);
-  return { x, y, scale: 0.82 };
+const TRACK_ROW_SPACING = 11.4;
+const MAX_TRACK_ROWS = Math.floor((STADIUM_TOTAL_LEN - 26) / TRACK_ROW_SPACING);
+const MAX_VISIBLE_CROWD = 3 + MAX_TRACK_ROWS * 3; // 3 funneling at gate + 3-abreast rows along full spline
+
+function sampleStadiumAtDist(dist: number): { x: number; y: number; angle: number } {
+  const t = STADIUM_TOTAL_LEN > 0 ? clamp(dist / STADIUM_TOTAL_LEN, 0, 1) : 0;
+  return samplePolyline(STADIUM_PATH, t);
+}
+
+/**
+ * Maps queue index `i` monotonically along the single continuous stadium walkway:
+ * - Indices 0..2 funnel cleanly in staggered single/double file into the central gate
+ * - Indices 3+ form tidy 3-abreast rows evenly spaced along arc-length inside the curb rails
+ */
+function getContinuousCrowdPos(index: number): { x: number; y: number; scale: number } | null {
+  if (index === 0) return { x: GATE_POINT.x, y: GATE_POINT.y - 3, scale: 1.02 };
+  if (index === 1) return { x: GATE_POINT.x - 6, y: GATE_POINT.y - 12, scale: 0.94 };
+  if (index === 2) return { x: GATE_POINT.x + 6, y: GATE_POINT.y - 14, scale: 0.92 };
+
+  const adj = index - 3;
+  const row = Math.floor(adj / 3);
+  if (row >= MAX_TRACK_ROWS) return null; // Overflow shown cleanly as "+N" tail pill instead of piling up
+
+  const lane = (adj % 3) - 1; // -1 (inner), 0 (center), +1 (outer)
+  const dist = 26 + row * TRACK_ROW_SPACING;
+  const sample = sampleStadiumAtDist(dist);
+  const nx = -Math.sin(sample.angle);
+  const ny = Math.cos(sample.angle);
+  const laneSpread = 9.2;
+
+  return {
+    x: sample.x + nx * lane * laneSpread,
+    y: sample.y + ny * lane * laneSpread,
+    scale: 0.8,
+  };
 }
 
 export function renderBusJam(
@@ -669,88 +702,134 @@ function drawBoardingPlaza(
     }
   }
 
-  // 3D Horseshoe Roundabout Stadium
-  const cx = LOGICAL_WIDTH / 2;
-  const cy = PLAZA_TOP + 34;
-  const rx = 128;
-  const ry = 60;
-  const trackWidth = 40;
-
+  // 3D Raised Continuous U-Arch Walkway Track (strictly bounded inside PLAZA_TOP..PLAZA_BOTTOM)
+  const trackWidth = 34;
   ctx.save();
   ctx.lineCap = 'round';
-  // Drop shadow
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + 6, rx + 3, ry + 3, 0, -0.18 * Math.PI, 1.18 * Math.PI);
-  ctx.lineWidth = trackWidth + 14;
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.24)';
-  ctx.stroke();
+  ctx.lineJoin = 'round';
 
-  // Extruded side wall
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + 3, rx, ry, 0, -0.18 * Math.PI, 1.18 * Math.PI);
-  ctx.lineWidth = trackWidth + 10;
-  ctx.strokeStyle = isDark ? '#475569' : '#7c8596';
-  ctx.stroke();
+  const traceTrack = () => {
+    ctx.beginPath();
+    for (let i = 0; i < STADIUM_PATH.length; i++) {
+      const p = STADIUM_PATH[i]!;
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    }
+  };
 
-  // Upper bevel rim
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, rx, ry, 0, -0.18 * Math.PI, 1.18 * Math.PI);
-  ctx.lineWidth = trackWidth + 8;
-  ctx.strokeStyle = isDark ? '#64748b' : '#b4bccb';
-  ctx.stroke();
-
-  // Inner recessed walkway floor
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + 1, rx, ry, 0, -0.2 * Math.PI, 1.2 * Math.PI);
-  ctx.lineWidth = trackWidth;
-  ctx.strokeStyle = isDark ? '#334155' : '#9aa3b5';
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, rx, ry, 0, -0.2 * Math.PI, 1.2 * Math.PI);
-  ctx.lineWidth = trackWidth - 4;
-  ctx.strokeStyle = isDark ? '#475569' : '#c5ccd9';
-  ctx.stroke();
-
-  // Central cutout crescent lip
-  ctx.beginPath();
-  ctx.ellipse(cx, cy - 2, rx - trackWidth / 2 - 4, ry - trackWidth / 2 - 4, 0, 0.08 * Math.PI, 0.92 * Math.PI);
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = isDark ? '#334155' : '#8b94a6';
+  // Drop shadow on courtyard tiles
+  ctx.save();
+  ctx.translate(0, 4.5);
+  traceTrack();
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.lineWidth = trackWidth + 12;
   ctx.stroke();
   ctx.restore();
 
-  // Bottom Exit Chute & 3D Curb Walls
-  const chuteHalfW = 22;
-  ctx.fillStyle = isDark ? '#475569' : '#858e9e';
-  ctx.fillRect(0, PLAZA_BOTTOM - 8, cx - chuteHalfW, 8);
-  ctx.fillRect(cx + chuteHalfW, PLAZA_BOTTOM - 8, cx - chuteHalfW, 8);
-  ctx.fillStyle = isDark ? '#64748b' : '#b8c0ce';
-  ctx.fillRect(0, PLAZA_BOTTOM - 10, cx - chuteHalfW, 3);
-  ctx.fillRect(cx + chuteHalfW, PLAZA_BOTTOM - 10, cx - chuteHalfW, 3);
+  // 3D extruded curb outer wall
+  ctx.save();
+  ctx.translate(0, 2.2);
+  traceTrack();
+  ctx.strokeStyle = isDark ? '#475569' : '#7c8596';
+  ctx.lineWidth = trackWidth + 10;
+  ctx.stroke();
+  ctx.restore();
 
-  // Chute walkway & guard walls
-  ctx.fillStyle = isDark ? '#475569' : '#b4bccb';
-  ctx.fillRect(cx - chuteHalfW, PLAZA_BOTTOM - 26, chuteHalfW * 2, 26);
-  ctx.fillStyle = isDark ? '#334155' : '#7c8596';
-  ctx.fillRect(cx - chuteHalfW - 4, PLAZA_BOTTOM - 24, 5, 24);
-  ctx.fillRect(cx + chuteHalfW - 1, PLAZA_BOTTOM - 24, 5, 24);
+  // Crisp light curb rim
+  traceTrack();
+  ctx.strokeStyle = isDark ? '#64748b' : '#ffffff';
+  ctx.lineWidth = trackWidth + 8;
+  ctx.stroke();
+
+  // Recessed track inner lip
+  traceTrack();
+  ctx.strokeStyle = isDark ? '#334155' : '#9aa3b5';
+  ctx.lineWidth = trackWidth;
+  ctx.stroke();
+
+  // Smooth inner walking deck
+  traceTrack();
+  ctx.strokeStyle = isDark ? '#475569' : '#cbd5e1';
+  ctx.lineWidth = trackWidth - 4;
+  ctx.stroke();
+
+  // Subtle floor chevrons indicating flow direction toward the boarding gate
+  ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 1.6;
+  for (let d = 54; d < STADIUM_TOTAL_LEN - 24; d += 54) {
+    const pt = sampleStadiumAtDist(d);
+    // Arrow points backward along decreasing dist (toward gate at dist=0!)
+    const flowAngle = pt.angle + Math.PI;
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate(flowAngle);
+    ctx.beginPath();
+    ctx.moveTo(-4, -5);
+    ctx.lineTo(3, 0);
+    ctx.lineTo(-4, 5);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Bottom Exit Chute & 3D Curb Divider
+  const cx = LOGICAL_WIDTH / 2;
+  const chuteHalfW = 20;
+  ctx.fillStyle = isDark ? '#475569' : '#858e9e';
+  ctx.fillRect(0, PLAZA_BOTTOM - 7, cx - chuteHalfW, 7);
+  ctx.fillRect(cx + chuteHalfW, PLAZA_BOTTOM - 7, cx - chuteHalfW, 7);
+  ctx.fillStyle = isDark ? '#64748b' : '#b8c0ce';
+  ctx.fillRect(0, PLAZA_BOTTOM - 9, cx - chuteHalfW, 2.5);
+  ctx.fillRect(cx + chuteHalfW, PLAZA_BOTTOM - 9, cx - chuteHalfW, 2.5);
+
+  // Glowing gate pillars flanking the chute opening
+  for (const gx of [cx - chuteHalfW - 2, cx + chuteHalfW + 2]) {
+    ctx.fillStyle = isDark ? '#0f172a' : '#475569';
+    ctx.beginPath();
+    ctx.arc(gx, PLAZA_BOTTOM - 6, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = theme.accent;
+    ctx.beginPath();
+    ctx.arc(gx, PLAZA_BOTTOM - 7.5, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // Decorative 3D Green Bushes on Left & Right
-  drawStylizedBush(ctx, 26, PLAZA_BOTTOM - 46, 15);
-  drawStylizedBush(ctx, LOGICAL_WIDTH - 26, PLAZA_BOTTOM - 46, 15);
+  drawStylizedBush(ctx, 25, PLAZA_BOTTOM - 46, 14);
+  drawStylizedBush(ctx, LOGICAL_WIDTH - 25, PLAZA_BOTTOM - 46, 14);
 
-  // Draw dense 4-abreast crowd sorted top-to-bottom (Painter's Algorithm!)
-  const maxVisible = Math.min(state.queue.length, 136);
+  // Draw continuous 3-abreast crowd sorted top-to-bottom (Painter's Algorithm!)
+  const visibleLimit = Math.min(state.queue.length, MAX_VISIBLE_CROWD);
   const drawList: Array<{ idx: number; color: BusColorId; x: number; y: number; scale: number }> = [];
-  for (let i = 0; i < maxVisible; i++) {
-    const pos = getRoundaboutPassengerPos(i, cx, cy, rx, ry, trackWidth);
+  for (let i = 0; i < visibleLimit; i++) {
+    const pos = getContinuousCrowdPos(i);
+    if (!pos) break;
     drawList.push({ idx: i, color: state.queue[i]!, x: pos.x, y: pos.y, scale: pos.scale });
   }
   drawList.sort((a, b) => a.y - b.y);
   for (const p of drawList) {
-    const bob = p.idx < 4 ? Math.sin(visuals.pulseTime * 7 - p.idx * 0.6) * (p.idx === 0 ? 1.8 : 0.8) : 0;
+    const bob =
+      p.idx < 5 ? Math.sin(visuals.pulseTime * 7 - p.idx * 0.6) * (p.idx === 0 ? 1.8 : 0.8) : 0;
     drawGlossyPassenger(ctx, p.x, p.y + bob, p.color, p.idx === 0, p.scale);
+  }
+
+  // Clean "+N" overflow pill at the tail of the track if level has more passengers than visible slots
+  const overflowCount = state.queue.length - drawList.length;
+  if (overflowCount > 0) {
+    const tail = sampleStadiumAtDist(STADIUM_TOTAL_LEN);
+    ctx.save();
+    drawRoundedRect(ctx, tail.x - 16, tail.y - 10, 32, 18, 9);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.font = '800 10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`+${overflowCount}`, tail.x, tail.y - 0.5);
+    ctx.restore();
   }
 
   // Status pills & compact Help (?) + Reset (↻) utility icons flanking the chute
@@ -1173,9 +1252,10 @@ function drawActiveBoosterBanner(ctx: CanvasRenderingContext2D, mode: 'flip' | '
     mode === 'flip'
       ? '🔄 Chạm 1 xe để ĐẢO CHIỀU mũi tên!'
       : '🚁 Chạm 1 xe để CẨU LÊN Ô VIP!';
+  const bannerY = DOCK_TOP - 15;
 
   ctx.save();
-  drawRoundedRect(ctx, 22, DOCK_BOTTOM + 4, 346, 28, 14);
+  drawRoundedRect(ctx, 22, bannerY, 346, 28, 14);
   ctx.fillStyle = mode === 'flip' ? '#facc15' : '#34d399';
   ctx.fill();
   ctx.strokeStyle = '#ffffff';
@@ -1186,11 +1266,10 @@ function drawActiveBoosterBanner(ctx: CanvasRenderingContext2D, mode: 'flip' | '
   ctx.font = '800 12px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, 36, DOCK_BOTTOM + 18.5);
+  ctx.fillText(text, 36, bannerY + 14.5);
 
-  // Cancel [✕] pill
   const c = CANCEL_BOOSTER_RECT;
-  drawRoundedRect(ctx, c.x, c.y, c.w, c.h, 12);
+  drawRoundedRect(ctx, c.x, c.y, c.w, c.h, 11);
   ctx.fillStyle = '#0f172a';
   ctx.fill();
   ctx.fillStyle = '#ffffff';
@@ -1297,9 +1376,9 @@ function drawToast(ctx: CanvasRenderingContext2D, toast: ToastMessage): void {
   const textW = ctx.measureText(toast.text).width;
   const pillW = Math.min(LOGICAL_WIDTH - 24, textW + 28);
   const px = (LOGICAL_WIDTH - pillW) / 2;
-  const py = BOOSTER_BAR_Y - 40;
+  const py = DOCK_TOP - 15;
 
-  drawRoundedRect(ctx, px, py, pillW, 28, 14);
+  drawRoundedRect(ctx, px, py, pillW, 26, 13);
   ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,0.22)';
@@ -1309,7 +1388,7 @@ function drawToast(ctx: CanvasRenderingContext2D, toast: ToastMessage): void {
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(toast.text, LOGICAL_WIDTH / 2, py + 14.5);
+  ctx.fillText(toast.text, LOGICAL_WIDTH / 2, py + 13.5);
   ctx.restore();
 }
 
