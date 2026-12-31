@@ -2,6 +2,7 @@ import { createHostController, registerEzGameElement, type HostController } from
 import { THEME_PRESETS, type GameManifest, type GameModule } from '@ezgame/core';
 import { blockBlastGame } from '@ezgame/game-block-blast';
 import { busJamGame } from '@ezgame/game-bus-jam';
+import { pixelFlowGame } from '@ezgame/game-pixel-flow';
 import { stackTowerGame } from '@ezgame/game-stack-tower';
 import { mountGame, type MountedGame } from '@ezgame/runtime';
 import './styles.css';
@@ -14,6 +15,7 @@ interface CatalogItem extends GameManifest {
 }
 
 const LOCAL_MODULES: Record<string, GameModule> = {
+  'pixel-flow': pixelFlowGame,
   'bus-jam': busJamGame,
   'block-blast': blockBlastGame,
   'stack-tower': stackTowerGame,
@@ -45,7 +47,7 @@ const state: PortalState = {
     ...m.manifest,
     entryUrl: `./games/${m.manifest.id}/index.html`,
   })),
-  selectedId: 'bus-jam',
+  selectedId: 'pixel-flow',
   device: 'iphone',
   embedMode: 'inline',
   themeKey: 'midnight',

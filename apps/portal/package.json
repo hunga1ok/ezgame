@@ -8,6 +8,7 @@
     "@ezgame/core": "workspace:*",
     "@ezgame/game-block-blast": "workspace:*",
     "@ezgame/game-bus-jam": "workspace:*",
+    "@ezgame/game-pixel-flow": "workspace:*",
     "@ezgame/game-stack-tower": "workspace:*",
     "@ezgame/runtime": "workspace:*"
   },

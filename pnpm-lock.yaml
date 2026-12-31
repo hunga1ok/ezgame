@@ -199,6 +199,9 @@ importers:
       '@ezgame/game-bus-jam':
         specifier: workspace:*
         version: link:../../games/bus-jam
+      '@ezgame/game-pixel-flow':
+        specifier: workspace:*
+        version: link:../../games/pixel-flow
       '@ezgame/game-stack-tower':
         specifier: workspace:*
         version: link:../../games/stack-tower
@@ -219,6 +222,18 @@ importers:
         version: link:../../packages/runtime
 
   games/bus-jam:
+    dependencies:
+      '@ezgame/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@ezgame/kit':
+        specifier: workspace:*
+        version: link:../../packages/kit
+      '@ezgame/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+
+  games/pixel-flow:
     dependencies:
       '@ezgame/core':
         specifier: workspace:*

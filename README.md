@@ -15,7 +15,8 @@
 3. **Isolated Mini-Games (`games/*`)**
    - Each game separates **headless simulation (`state.ts`)** from **Canvas 2D rendering (`renderer.ts`)**, compiles both an **ESM package** and a **self-contained standalone HTML bundle** (`dist-web/`) for iframe/WebView hosting.
    - Included reference games:
-     - **`bus-jam`** — Bus Jam Rescue parking puzzle with guaranteed-solvable level generation, 5 waiting bays, animated passenger boarding, and an automated solver hint engine.
+     - **`pixel-flow`** — 2026 conveyor-belt color shooter smash puzzle with handcrafted & procedural 2.5D pixel-art sculptures, 5 holding slots, 4 supply lanes, and ASMR laser bursts.
+     - **`bus-jam`** — Bus Jam Rescue parking puzzle with 4/8/16/32-seat detailed vehicle sprites, continuous 3-abreast crowd spline, Golden VIP bay, 3 boosters, and solver-verified levels.
      - **`stack-tower`** — 1-tap reflex tower stacking with combo perfect-streaks & ascending musical SFX.
      - **`block-blast`** — 8×8 drag-and-drop puzzle with thumb-offset dragging, clear previews, combo blasts, and auto save/resume.
 4. **Playground, Catalog & Native SDKs (`apps/portal`, `tools/`, `sdks/`)**
